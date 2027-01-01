@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#FILE: sync_bin.sh
 
 SRC_DIR="/data/data/com.termux/files/home/storage/shared/DriveSyncFiles/bin"
 DEST_DIR="$HOME/bin"
@@ -7,11 +8,11 @@ show_help() {
     cat <<EOF
 Usage: . $(basename "${BASH_SOURCE[0]}") [OPTIONS]
 
-Syncs regular .sh scripts (excluding symlinks) from DriveSyncFiles to \$HOME/bin.
+Syncs regular .sh and .py scripts (excluding symlinks) from DriveSyncFiles to \$HOME/bin.
 
 Actions:
-  1. Performs a full alphabetical scan of regular .sh files in \$SRC_DIR and \$DEST_DIR.
-  2. Lists new/changed files and asks to replace/install all of them.
+  1. Performs a full alphabetical scan of regular .sh and .py files in \$SRC_DIR and \$DEST_DIR.
+  2. Lists new/changed files and loops to let you copy/replace all or individually by array index.
   3. Lists destination files missing from \$SRC_DIR and loops to let you trash all
      or trash individually by array index.
 
@@ -37,8 +38,8 @@ mkdir -p "$DEST_DIR"
     cd "$DEST_DIR" || exit 1
     pwd
 
-    # 1. Full alphabetical scan of regular .sh files (no symlinks) in SRC_DIR
-    mapfile -d '' -t src_files < <(find -P "$SRC_DIR" -maxdepth 1 -type f ! -type l -iname "*.sh" -print0 | LC_ALL=C sort -z)
+    # 1. Full alphabetical scan of regular .sh and .py files (no symlinks) in SRC_DIR
+    mapfile -d '' -t src_files < <(find -P "$SRC_DIR" -maxdepth 1 -type f ! -type l \( -iname "*.sh" -o -iname "*.py" \) -print0 | LC_ALL=C sort -z)
 
     to_update=()
     unchanged=()
@@ -58,12 +59,12 @@ mkdir -p "$DEST_DIR"
     done
 
     echo "=== Full Scan Summary ==="
-    echo "Unchanged .sh files: ${#unchanged[@]}"
-    echo "New or modified .sh files: ${#to_update[@]}"
+    echo "Unchanged .sh/.py files: ${#unchanged[@]}"
+    echo "New or modified .sh/.py files: ${#to_update[@]}"
 
-    if [ "${#to_update[@]}" -gt 0 ]; then
+    while [ "${#to_update[@]}" -gt 0 ]; do
         echo ""
-        echo "Files to copy/replace:"
+        echo "=== Files to copy/replace ==="
         for i in "${!to_update[@]}"; do
             baseFl="$(basename "${to_update[$i]}")"
             if [ -e "$baseFl" ] || [ -L "$baseFl" ]; then
@@ -74,23 +75,49 @@ mkdir -p "$DEST_DIR"
         done
 
         echo ""
-        read -r -p "Replace/copy all ${#to_update[@]} found files? [y/N] " rep_ans </dev/tty
-        if [[ "$rep_ans" =~ ^[Yy]$ ]]; then
-            for strFl in "${to_update[@]}"; do
-                baseFl="$(basename "$strFl")"
-                if [ -e "$baseFl" ] || [ -L "$baseFl" ]; then
-                    trash -v "$baseFl"
-                fi
-                cp -vf "$strFl" ./
-                chmod -v +x "$baseFl"
-            done
-        else
-            echo "Skipped replacing files."
-        fi
-    fi
+        read -r -p "Copy/replace [a]ll, enter index [0-$(( ${#to_update[@]} - 1 ))], or [q]uit? " rep_ans </dev/tty
 
-    # 2. Full alphabetical scan of regular .sh files (no symlinks) in DEST_DIR missing from SRC_DIR
-    mapfile -d '' -t dest_files < <(find -P . -maxdepth 1 -type f ! -type l -iname "*.sh" -print0 | LC_ALL=C sort -z)
+        case "$rep_ans" in
+            [Aa]|[Aa][Ll][Ll])
+                for strFl in "${to_update[@]}"; do
+                    baseFl="$(basename "$strFl")"
+                    if [ -e "$baseFl" ] || [ -L "$baseFl" ]; then
+                        trash -v "$baseFl"
+                    fi
+                    cp -vf "$strFl" ./
+                    chmod -v +x "$baseFl"
+                done
+                to_update=()
+                ;;
+            [Qq]|"")
+                echo "Done copying/replacing files."
+                break
+                ;;
+            *)
+                if [[ "$rep_ans" =~ ^[0-9]+$ ]] && [ "$rep_ans" -ge 0 ] && [ "$rep_ans" -lt "${#to_update[@]}" ]; then
+                    strFl="${to_update[$rep_ans]}"
+                    baseFl="$(basename "$strFl")"
+                    if [ -e "$baseFl" ] || [ -L "$baseFl" ]; then
+                        trash -v "$baseFl"
+                    fi
+                    cp -vf "$strFl" ./
+                    chmod -v +x "$baseFl"
+                    new_update=()
+                    for i in "${!to_update[@]}"; do
+                        if [ "$i" -ne "$rep_ans" ]; then
+                            new_update+=("${to_update[$i]}")
+                        fi
+                    done
+                    to_update=("${new_update[@]}")
+                else
+                    echo "Invalid selection: '$rep_ans'"
+                fi
+                ;;
+        esac
+    done
+
+    # 2. Full alphabetical scan of regular .sh and .py files (no symlinks) in DEST_DIR missing from SRC_DIR
+    mapfile -d '' -t dest_files < <(find -P . -maxdepth 1 -type f ! -type l \( -iname "*.sh" -o -iname "*.py" \) -print0 | LC_ALL=C sort -z)
 
     missing_files=()
     for dFl in "${dest_files[@]}"; do
@@ -103,7 +130,7 @@ mkdir -p "$DEST_DIR"
     # 3. Interactive loop to trash all or select by array index
     while [ "${#missing_files[@]}" -gt 0 ]; do
         echo ""
-        echo "=== Destination .sh files missing from source ==="
+        echo "=== Destination .sh/.py files missing from source ==="
         for i in "${!missing_files[@]}"; do
             echo "  [$i] ${missing_files[$i]}"
         done
