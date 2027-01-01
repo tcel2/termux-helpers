@@ -7,17 +7,44 @@ AUTO_YES=0
 INPUT_FILE=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+print_mode_tip() {
+    printf 'Tip: Prefer # EDIT: mode (easier and more precise on AI); if it fails, try # PATCH: mode (still easy on AI), or fall back to # FILE: mode (full file), which should always work.\n' >&2
+}
+
+print_help() {
+    cat <<EOF
+Usage: ${0##*/} [OPTIONS] [input_file]
+
+Apply AI-generated code blocks from clipboard, stdin, or a file to the current directory.
+
+Options:
+  --dry-run     Validate blocks and target files without modifying anything
+  -y, --yes     Auto-confirm overwrites, edits, and patches (skip prompts)
+  -h, --help    Show this help message and exit
+
+Arguments:
+  input_file    Optional file containing blocks (defaults to stdin or Termux clipboard)
+
+Supported Modes:
+  # EDIT: <file>    Search/replace blocks via search_replace.py (preferred: easier & more precise on AI)
+  # PATCH: <file>   Unified diff via GNU patch (fallback if EDIT fails; still easy on AI)
+  # FILE: <file>    Full or multi-part file write (last resort; should always work)
+EOF
+}
+
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=1 ;;
         -y|--yes)  AUTO_YES=1 ;;
         -h|--help)
-            printf 'Usage: %s [--dry-run] [--yes] [input_file]\n' "${0##*/}"
+            print_help
             exit 0
             ;;
         *) INPUT_FILE="$arg" ;;
     esac
 done
+
+print_mode_tip
 
 get_initial_data() {
     if [[ -n "$INPUT_FILE" ]]; then
@@ -139,6 +166,7 @@ flush_block() {
     mode=""
     buf=""
 }
+
 parse_data() {
     local data="$1"
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -183,6 +211,7 @@ fi
 
 if [[ "$FOUND_ANY" -eq 0 ]]; then
     printf 'Error: No valid # FILE:, # EDIT:, or # PATCH: blocks found.\n' >&2
+    print_mode_tip
     exit 1
 fi
 
@@ -246,6 +275,7 @@ if [[ "$EDIT_COUNT" -gt 0 ]]; then
         ename="$resolved_name"
 
         if ! python3 "$SR_BIN" "./$ename" --spec-file "$espec" --dry-run; then
+            print_mode_tip
             exit 1
         fi
         if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -281,6 +311,7 @@ for ((p = 1; p <= PATCH_COUNT; p++)); do
     if ! patch --dry-run -p1 --silent "./$pname" < "$pdiff" >/dev/null 2>&1; then
         printf 'Error: Patch dry-run failed for %s\n' "$pname" >&2
         patch --dry-run -p1 "./$pname" < "$pdiff" || true
+        print_mode_tip
         exit 1
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
